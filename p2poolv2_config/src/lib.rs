@@ -775,8 +775,10 @@ impl Config {
         Ok(())
     }
 
-    /// Validate the stratum difficulty settings. `load` calls this; any
-    /// other loader of a `Config` should call it too.
+    /// Validate the stratum difficulty settings: all are non-zero,
+    /// minimum is not above maximum, and start lies within minimum and
+    /// maximum (maximum only when set). `load` calls this; any other
+    /// loader of a `Config` should call it too.
     pub fn validate_stratum_difficulties(&self) -> Result<(), config::ConfigError> {
         if self.stratum.start_difficulty == 0 {
             return Err(config::ConfigError::Message(
@@ -799,6 +801,18 @@ impl Config {
             return Err(config::ConfigError::Message(
                 "stratum.minimum_difficulty must not be above stratum.maximum_difficulty"
                     .to_string(),
+            ));
+        }
+        if self.stratum.start_difficulty < self.stratum.minimum_difficulty {
+            return Err(config::ConfigError::Message(
+                "stratum.start_difficulty must not be below stratum.minimum_difficulty".to_string(),
+            ));
+        }
+        if let Some(maximum) = self.stratum.maximum_difficulty
+            && self.stratum.start_difficulty > maximum
+        {
+            return Err(config::ConfigError::Message(
+                "stratum.start_difficulty must not be above stratum.maximum_difficulty".to_string(),
             ));
         }
         Ok(())
@@ -1381,6 +1395,7 @@ mod tests {
             .unwrap()
             .try_deserialize()
             .unwrap();
+        config.stratum.start_difficulty = 100;
         config.stratum.minimum_difficulty = 100;
         config.stratum.maximum_difficulty = Some(100);
 
@@ -1388,7 +1403,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_accepts_start_difficulty_above_maximum() {
+    fn validate_rejects_start_difficulty_above_maximum() {
         let mut config: Config = config::Config::builder()
             .add_source(config::File::with_name("../config.sample.toml"))
             .build()
@@ -1398,6 +1413,63 @@ mod tests {
         config.stratum.start_difficulty = 10000;
         config.stratum.minimum_difficulty = 100;
         config.stratum.maximum_difficulty = Some(5000);
+
+        let error = config.validate_stratum_difficulties().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "stratum.start_difficulty must not be above stratum.maximum_difficulty"
+        );
+    }
+
+    #[test]
+    fn validate_rejects_start_difficulty_below_minimum() {
+        let mut config: Config = config::Config::builder()
+            .add_source(config::File::with_name("../config.sample.toml"))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        config.stratum.start_difficulty = 50;
+        config.stratum.minimum_difficulty = 100;
+
+        let error = config.validate_stratum_difficulties().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "stratum.start_difficulty must not be below stratum.minimum_difficulty"
+        );
+    }
+
+    #[test]
+    fn validate_accepts_start_difficulty_equal_to_minimum_and_maximum_bounds() {
+        let mut config: Config = config::Config::builder()
+            .add_source(config::File::with_name("../config.sample.toml"))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        config.stratum.minimum_difficulty = 100;
+        config.stratum.maximum_difficulty = Some(5000);
+
+        config.stratum.start_difficulty = 100;
+        assert!(config.validate_stratum_difficulties().is_ok());
+
+        config.stratum.start_difficulty = 5000;
+        assert!(config.validate_stratum_difficulties().is_ok());
+    }
+
+    #[test]
+    fn validate_accepts_start_difficulty_above_minimum_without_maximum() {
+        let mut config: Config = config::Config::builder()
+            .add_source(config::File::with_name("../config.sample.toml"))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        config.stratum.start_difficulty = 1_000_000_000;
+        config.stratum.minimum_difficulty = 100;
+        config.stratum.maximum_difficulty = None;
 
         assert!(config.validate_stratum_difficulties().is_ok());
     }
